@@ -36,7 +36,8 @@
 -- Scene launcher drawn with REAPER's built-in gfx; JS_ReaScriptAPI adds an optional title-bar pin.
 -- Left-click and double-click both switch scenes immediately; smooth seek (if
 -- enabled in Settings) gives the switch a quantized feel.
--- right-click opens a per-scene menu.
+-- Right-click opens a per-scene menu. Scene actions can also be learned from
+-- MIDI note, CC, or program-change input.
 
 local script_dir = ({ reaper.get_action_context() })[2]:match("^(.*[\\/])")
 local L = dofile(script_dir .. "scenery_lib.lua")
@@ -64,6 +65,8 @@ local prev_cap = 0
 local last_click = { time = 0, y = -1 }
 local scroll = 0
 local scene_drag = nil
+local midi_learning = nil
+local last_midi_sequence = L.latest_midi_input_sequence and L.latest_midi_input_sequence() or 0
 
 local function logical_width()
     return gfx.w / SCALE.value
@@ -243,11 +246,25 @@ local function merge_chain(scene, scenes, skip_confirm)
     if answer == 6 then do_merge() end
 end
 
+local function learn_midi(scene)
+    midi_learning = { id = scene.id, label = scene.label or scene.name }
+    if L.latest_midi_input_sequence then
+        last_midi_sequence = L.latest_midi_input_sequence()
+    end
+end
+
+local function clear_midi_binding(scene)
+    if L.clear_scene_midi_binding then
+        L.clear_scene_midi_binding(scene)
+    end
+end
+
 local function scene_menu(scene, scenes)
     gfx.x, gfx.y = mouse.x, mouse.y
     local scene_count = #scenes
     local has_next = scene.num < scene_count
     local in_chain = #L.link_chain(scene, scenes) >= 2
+    local midi_binding = L.get_scene_midi_binding and L.get_scene_midi_binding(scene) or nil
 
     -- gfx.showmenu's returned choice only counts selectable items, not the
     -- blank "||" separators, so indices must be tracked alongside them here
@@ -268,6 +285,9 @@ local function scene_menu(scene, scenes)
     local link_idx = has_next and add(scene.linked and "Unlink from next" or "Link with next") or nil
     local merge_idx = in_chain and add("Merge linked scenes") or nil
     add_sep()
+    local midi_learn_idx = add(midi_binding and "Relearn MIDI input..." or "Learn MIDI input...")
+    local midi_clear_idx = add("Clear MIDI input")
+    add_sep()
     local delete_all_idx = add("Delete scene and its items")
     local delete_keep_idx = add("Delete scene, keep items")
     local delete_shift_idx = add("Delete scene and close gap")
@@ -279,6 +299,8 @@ local function scene_menu(scene, scenes)
     elseif choice == copy_idx then duplicate_scene(scene, L.copy_items_linked, "Copy")
     elseif link_idx and choice == link_idx then toggle_link(scene)
     elseif merge_idx and choice == merge_idx then merge_chain(scene, scenes)
+    elseif choice == midi_learn_idx then learn_midi(scene)
+    elseif midi_clear_idx and choice == midi_clear_idx then clear_midi_binding(scene)
     elseif choice == delete_all_idx then delete_scene(scene, false)
     elseif choice == delete_keep_idx then delete_scene(scene, true)
     elseif choice == delete_shift_idx then delete_scene_and_shift(scene)
@@ -520,6 +542,47 @@ local function read_input()
     end
 end
 
+local function process_midi(scenes)
+    if type(L.recent_midi_input_events_after) ~= "function" then return end
+    local events, newest = L.recent_midi_input_events_after(last_midi_sequence)
+    last_midi_sequence = newest
+    if not events or #events == 0 then return end
+
+    if midi_learning then
+        for _, event in ipairs(events) do
+            local binding = L.midi_event_key and L.midi_event_key(event.message, event.device)
+            if binding then
+                local scene
+                for _, candidate in ipairs(scenes) do
+                    if candidate.id == midi_learning.id then
+                        scene = candidate
+                        break
+                    end
+                end
+                if scene and L.set_scene_midi_binding then
+                    for _, candidate in ipairs(scenes) do
+                        if candidate.id ~= scene.id and L.get_scene_midi_binding
+                            and L.get_scene_midi_binding(candidate) == binding
+                            and L.clear_scene_midi_binding then
+                            L.clear_scene_midi_binding(candidate)
+                        end
+                    end
+                    L.set_scene_midi_binding(scene, binding)
+                end
+                midi_learning = nil
+                break
+            end
+        end
+        return
+    end
+
+    for _, event in ipairs(events) do
+        local scene = L.find_scene_for_midi_event
+            and L.find_scene_for_midi_event(event, scenes)
+        if scene then switch_scene(scene) end
+    end
+end
+
 -- -------------------------------------------------------------------- loop
 
 local function save_window()
@@ -539,14 +602,24 @@ local function restore_window()
         tonumber(dock), tonumber(x), tonumber(y)
 end
 
-local function frame()
+local function frame(scenes)
     local cfg = L.get_config()
     set_color(COLOR.bg)
     gfx.rect(0, 0, gfx.w, gfx.h, 1)
 
-    local scenes = L.scan_scenes()
+    scenes = scenes or L.scan_scenes()
     local list_bottom = draw_footer(scenes, cfg)
-    draw_scene_list(scenes, PAD, math.max(ROW.h, list_bottom - PAD))
+    local banner_h = 0
+    if midi_learning then
+        banner_h = 28
+        panel(PAD, PAD, logical_width() - PAD * 2, banner_h - ROW.gap,
+            COLOR.next, false)
+        draw_label("MIDI Learn: " .. (midi_learning.label or "scene") ..
+            " - press a note, CC, or program change",
+            PAD, PAD, logical_width() - PAD * 2, banner_h - ROW.gap)
+    end
+    draw_scene_list(scenes, PAD + banner_h,
+        math.max(ROW.h, list_bottom - PAD - banner_h))
 end
 
 local function loop()
@@ -554,13 +627,17 @@ local function loop()
     local wanted_scale = math.min(SCALE.max, math.max(SCALE.min, saved_scale or SCALE.value))
     if math.abs(wanted_scale - SCALE.value) >= 0.01 then resize_window(wanted_scale) end
     read_input()
-    frame()
+    local scenes = L.scan_scenes()
+    process_midi(scenes)
+    frame(scenes)
     gfx.update()
 
     local char = gfx.getchar()
     if char == -1 then return end
     if char == 27 then
-        if scene_drag then
+        if midi_learning then
+            midi_learning = nil
+        elseif scene_drag then
             scene_drag = nil
         else return end
     end

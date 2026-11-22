@@ -45,7 +45,8 @@ local function make_state_fake()
         GetMasterTrack = function() return nil end,
         CountTrackEnvelopes = function(track) return #(track.envelopes or {}) end,
         GetTrackEnvelope = function(track, index) return track.envelopes[index + 1] end,
-        DeleteExtState = function(section, key)
+        DeleteExtState = function(section, key, persist)
+            assert_equal(persist, false)
             values[section .. ":" .. key] = nil
         end,
     }
@@ -755,6 +756,84 @@ local tests = {
                 assert_equal(wrapped[1].velocity, 90)
                 assert_equal(wrapped[1].start_position, 63.75)
                 assert_equal(wrapped[1].remaining_seconds, 0.25)
+            end)
+        end,
+    },
+    {
+        name = "recent MIDI input does not require loop-position metadata",
+        run = function()
+            local fake = make_state_fake()
+            local history = {
+                { 5, string.char(0x90, 60, 90), 0, 1 },
+            }
+            fake.MIDI_GetRecentInputEvent = function(index)
+                local event = history[#history - index]
+                if not event then return 0 end
+                return table.unpack(event)
+            end
+            with_fake_reaper(fake, function()
+                local events, newest = scenery.recent_midi_input_events_after(4)
+                assert_equal(#events, 1)
+                assert_equal(newest, 5)
+                assert_equal(events[1].position, -1)
+                assert_equal(events[1].loop_count, -1)
+                assert_equal(scenery.midi_event_key(events[1].message, events[1].device),
+                    "n:1:0:60")
+            end)
+        end,
+    },
+    {
+        name = "scene MIDI bindings encode notes, CCs and program changes",
+        run = function()
+            assert_equal(scenery.midi_event_key(string.char(0x90, 60, 90), 1),
+                "n:1:0:60")
+            assert_equal(scenery.midi_event_key(string.char(0x80, 60, 0), 1), nil)
+            assert_equal(scenery.midi_event_key(string.char(0xb0, 7, 127), 2),
+                "c:2:0:7")
+            assert_equal(scenery.midi_event_key(string.char(0xb0, 7, 0), 2), nil)
+            assert_equal(scenery.midi_event_key(string.char(0xc4, 11), 3),
+                "p:3:4:11")
+            assert_equal(scenery.format_midi_binding("n:1:0:60"),
+                "Note 60, ch 1, device 1")
+            assert_equal(scenery.format_midi_binding("c:2:4:7"),
+                "CC 7, ch 5, device 2")
+            assert_equal(scenery.format_midi_binding("p:3:4:11"),
+                "Program 12, ch 5, device 3")
+
+            local fake = make_state_fake()
+            fake.SetProjExtState = function(project, section, key, value)
+                fake.values["project:" .. section .. ":" .. key] = value
+                return 1
+            end
+            fake.GetProjExtState = function(project, section, key)
+                local value = fake.values["project:" .. section .. ":" .. key]
+                return value and 1 or 0, value or ""
+            end
+            fake.DeleteProjExtState = function(project, section, key)
+                fake.values["project:" .. section .. ":" .. key] = nil
+                return 1
+            end
+            with_fake_reaper(fake, function()
+                local scene = make_scene(1, 0, 4, false, "Verse")
+                scene.id = 101
+                assert_equal(scenery.set_scene_midi_binding(scene, "invalid"), false)
+                assert_equal(scenery.set_scene_midi_binding(scene, "n:1:0:60"), true)
+                assert_equal(scenery.get_scene_midi_binding(scene), "n:1:0:60")
+                assert_equal(scenery.find_scene_for_midi_event({
+                    message = string.char(0x90, 60, 90),
+                    device = 1,
+                }, { scene }).id, 101)
+                assert_equal(scenery.clear_scene_midi_binding(scene), true)
+                assert_equal(scenery.get_scene_midi_binding(scene), nil)
+                assert_equal(scenery.find_scene_for_midi_event({
+                    message = string.char(0x90, 60, 90),
+                    device = 1,
+                }, { scene }), nil)
+                assert_equal(scenery.set_scene_midi_binding(scene, "c:2:4:7"), true)
+                assert_equal(scenery.get_scene_midi_binding(scene), "c:2:4:7")
+                fake.values[scenery.EXT_SECTION .. ":midi_scene_101"] = "n:1:0:60"
+                assert_equal(scenery.clear_scene_midi_binding(scene), true)
+                assert_equal(scenery.get_scene_midi_binding(scene), nil)
             end)
         end,
     },

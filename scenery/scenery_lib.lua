@@ -635,19 +635,111 @@ function M.recent_midi_input_events_after(sequence)
             break
         end
         newest = math.max(newest, event_sequence)
-        if message and position >= 0 and loop_count >= 0 and (device & 0x10000) == 0 then
+        if message and (device & 0x10000) == 0 then
             events[#events + 1] = {
                 sequence = event_sequence,
                 message = message,
                 device = device & 0xffff,
-                position = position,
-                loop_count = loop_count,
+                position = position or -1,
+                loop_count = loop_count or -1,
             }
         end
         index = index + 1
     end
     table.sort(events, function(left, right) return left.sequence < right.sequence end)
     return events, newest
+end
+
+function M.midi_event_key(message, device)
+    if type(message) ~= "string" or #message < 1 then return nil end
+    local status = message:byte(1)
+    local number = message:byte(2)
+    if not status then return nil end
+    local kind = status & 0xf0
+    local channel = status & 0x0f
+    local midi_device = tonumber(device) or 0
+
+    if kind == 0x90 and number and (message:byte(3) or 0) > 0 then
+        return table.concat({ "n", midi_device, channel, number }, ":")
+    elseif kind == 0xb0 and number and (message:byte(3) or 0) > 0 then
+        return table.concat({ "c", midi_device, channel, number }, ":")
+    elseif kind == 0xc0 and number then
+        return table.concat({ "p", midi_device, channel, number }, ":")
+    end
+    return nil
+end
+
+function M.format_midi_binding(binding)
+    if type(binding) ~= "string" then return nil end
+    local kind, device, channel, number = binding:match("^([ncp]):(%d+):(%d+):(%d+)$")
+    if not kind then return nil end
+    device = tonumber(device) or 0
+    channel = (tonumber(channel) or 0) + 1
+    number = tonumber(number) or 0
+    if kind == "n" then
+        return string.format("Note %d, ch %d, device %d", number, channel, device)
+    elseif kind == "c" then
+        return string.format("CC %d, ch %d, device %d", number, channel, device)
+    end
+    return string.format("Program %d, ch %d, device %d", number + 1, channel, device)
+end
+
+local function scene_midi_key(scene)
+    local id = type(scene) == "table" and scene.id or scene
+    id = tonumber(id)
+    if not id then return nil end
+    return "midi_scene_" .. tostring(id)
+end
+
+function M.get_scene_midi_binding(scene)
+    local key = scene_midi_key(scene)
+    if not key then return nil end
+    if type(reaper.GetProjExtState) == "function" then
+        local retval, value = reaper.GetProjExtState(0, M.EXT_SECTION, key)
+        if retval == 1 and value ~= "" then return value end
+    end
+    local value = reaper.GetExtState(M.EXT_SECTION, key)
+    if value ~= nil and value ~= "" then return value end
+    return nil
+end
+
+function M.set_scene_midi_binding(scene, binding)
+    local key = scene_midi_key(scene)
+    if not key or not M.format_midi_binding(binding) then return false end
+    if type(reaper.SetProjExtState) == "function" then
+        reaper.SetProjExtState(0, M.EXT_SECTION, key, binding)
+        if type(reaper.DeleteExtState) == "function" then
+            reaper.DeleteExtState(M.EXT_SECTION, key, false)
+        end
+        return true
+    end
+    reaper.SetExtState(M.EXT_SECTION, key, binding, true)
+    return true
+end
+
+function M.clear_scene_midi_binding(scene)
+    local key = scene_midi_key(scene)
+    if not key then return false end
+    if type(reaper.SetProjExtState) == "function" then
+        reaper.SetProjExtState(0, M.EXT_SECTION, key, "")
+    end
+    if type(reaper.DeleteProjExtState) == "function" then
+        reaper.DeleteProjExtState(0, M.EXT_SECTION, key)
+    end
+    if type(reaper.DeleteExtState) == "function" then
+        reaper.DeleteExtState(M.EXT_SECTION, key, false)
+    end
+    return true
+end
+
+function M.find_scene_for_midi_event(event, scenes)
+    if not event or type(scenes) ~= "table" then return nil end
+    local key = M.midi_event_key(event.message, event.device)
+    if not key then return nil end
+    for _, scene in ipairs(scenes) do
+        if M.get_scene_midi_binding(scene) == key then return scene end
+    end
+    return nil
 end
 
 function M.wrapped_midi_input_notes(events, scene)

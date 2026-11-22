@@ -13,7 +13,7 @@ Scene-based looping for REAPER. A "scene" is any project region — name it what
 
 | Action | What it does |
 | --- | --- |
-| `Scenery - Launcher` | Compact scene launcher panel with a settings cog. Left-click or double-click switches to a scene immediately. Right-click renames/resizes, links or merges scenes, clones/copies, and deletes scenes (with or without their items, or closes the gap by shifting later content left). Also has new/clone/copy and transport controls. With JS_ReaScriptAPI installed, the title bar includes REAPER's keep-on-top pin. |
+| `Scenery - Launcher` | Compact scene launcher panel with a settings cog. Left-click or double-click switches to a scene immediately. Right-click renames/resizes, links or merges scenes, clones/copies, learns or clears MIDI inputs, and deletes scenes (with or without their items, or closes the gap by shifting later content left). Also has new/clone/copy and transport controls. With JS_ReaScriptAPI installed, the title bar includes REAPER's keep-on-top pin. |
 | `Scenery - New scene` | Appends a scene of the default length (8 bars) and loops it. |
 | `Scenery - New scene (custom bars)` | Same, but prompts for the bar count. |
 | `Scenery - Clone current scene` | Creates a scene of the configured length with fully independent item copies, appending it or inserting it after the current scene according to the setting. |
@@ -52,6 +52,7 @@ Scene-based looping for REAPER. A "scene" is any project region — name it what
 - "Record to end of phrase" (on by default) is independent of auto-loop: when stopping a recording, it delays the actual stop until just past the next project-aligned phrase boundary, using the configured phrase length (treated as at least one bar), so nothing is lost even if auto-loop is off. This deferred stop requires the engine to already be running; with the engine off, stopping is immediate.
 - Every scene action is a single undo step.
 - Drag a scene's three-line handle to reorder it on the timeline. Linked scenes move as a whole chain, and the insertion line snaps to chain boundaries. Media items, project markers/regions, track envelope points and automation items move with the affected time ranges; intervening content shifts to make room. Boundary-crossing items are split while preserving their outside portions. Release outside the list or press Escape to cancel.
+- Right-click a scene and choose "Learn MIDI input..." to bind that scene to one MIDI note, CC, or program-change control. Press the control once while the "MIDI Learn" banner is visible; press Escape to cancel. MIDI bindings are stored per project, switch the bound scene on note-on or positive CC/program input, and can be cleared from the scene menu.
 
 ## Current limitations
 
