@@ -691,9 +691,51 @@ local function scene_midi_key(scene)
     return "midi_scene_" .. tostring(ordinal)
 end
 
+M.MIDI_BINDINGS_KEY = "midi_bindings"
+
+local function parse_midi_bindings(value)
+    local binding_by_ordinal = {}
+    local ordinal_by_binding = {}
+    if type(value) ~= "string" or value == "" or value == "[]" then
+        return binding_by_ordinal, ordinal_by_binding
+    end
+    for binding, ordinal in value:gmatch("([^;]+)=([%d]+)") do
+        ordinal = tonumber(ordinal)
+        if M.format_midi_binding(binding) and ordinal then
+            binding_by_ordinal[ordinal] = binding
+            ordinal_by_binding[binding] = ordinal
+        end
+    end
+    return binding_by_ordinal, ordinal_by_binding
+end
+
+local function read_midi_bindings()
+    local value = reaper.GetExtState(M.EXT_SECTION, M.MIDI_BINDINGS_KEY)
+    return parse_midi_bindings(value), value
+end
+
+local function write_midi_bindings(binding_by_ordinal)
+    local ordinals = {}
+    for ordinal in pairs(binding_by_ordinal) do
+        ordinals[#ordinals + 1] = ordinal
+    end
+    table.sort(ordinals)
+    local entries = {}
+    for _, ordinal in ipairs(ordinals) do
+        entries[#entries + 1] = binding_by_ordinal[ordinal] .. "=" .. tostring(ordinal)
+    end
+    reaper.SetExtState(M.EXT_SECTION, M.MIDI_BINDINGS_KEY,
+        #entries > 0 and table.concat(entries, ";") or "[]", true)
+end
+
 function M.get_scene_midi_binding(scene)
     local key = scene_midi_key(scene)
     if not key then return nil end
+    local binding_by_ordinal, bindings_value = read_midi_bindings()
+    if bindings_value ~= "" then
+        local ordinal = tonumber(type(scene) == "table" and scene.num or scene)
+        return ordinal and binding_by_ordinal[ordinal] or nil
+    end
     local value = reaper.GetExtState(M.EXT_SECTION, key)
     if value ~= nil and value ~= "" then return value end
     if type(reaper.GetProjExtState) == "function" then
@@ -706,7 +748,17 @@ end
 function M.set_scene_midi_binding(scene, binding)
     local key = scene_midi_key(scene)
     if not key or not M.format_midi_binding(binding) then return false end
-    reaper.SetExtState(M.EXT_SECTION, key, binding, true)
+    local ordinal = tonumber(type(scene) == "table" and scene.num or scene)
+    if not ordinal then return false end
+    local binding_by_ordinal = read_midi_bindings()
+    for existing_ordinal, existing_binding in pairs(binding_by_ordinal) do
+        if existing_binding == binding or existing_ordinal == ordinal then
+            binding_by_ordinal[existing_ordinal] = nil
+        end
+    end
+    binding_by_ordinal[ordinal] = binding
+    write_midi_bindings(binding_by_ordinal)
+    reaper.DeleteExtState(M.EXT_SECTION, key, false)
     if type(reaper.DeleteProjExtState) == "function" then
         reaper.DeleteProjExtState(0, M.EXT_SECTION, key)
     end
@@ -716,6 +768,12 @@ end
 function M.clear_scene_midi_binding(scene)
     local key = scene_midi_key(scene)
     if not key then return false end
+    local ordinal = tonumber(type(scene) == "table" and scene.num or scene)
+    if ordinal then
+        local binding_by_ordinal = read_midi_bindings()
+        binding_by_ordinal[ordinal] = nil
+        write_midi_bindings(binding_by_ordinal)
+    end
     if type(reaper.DeleteProjExtState) == "function" then
         reaper.DeleteProjExtState(0, M.EXT_SECTION, key)
     end
@@ -729,6 +787,17 @@ function M.find_scene_for_midi_event(event, scenes)
     if not event or type(scenes) ~= "table" then return nil end
     local key = M.midi_event_key(event.message, event.device)
     if not key then return nil end
+    local binding_by_ordinal, bindings_value = read_midi_bindings()
+    if bindings_value ~= "" then
+        local _, ordinal_by_binding = parse_midi_bindings(bindings_value)
+        local ordinal = ordinal_by_binding[key]
+        if ordinal then
+            for _, scene in ipairs(scenes) do
+                if scene.num == ordinal then return scene end
+            end
+        end
+        return nil
+    end
     for _, scene in ipairs(scenes) do
         if M.get_scene_midi_binding(scene) == key then return scene end
     end

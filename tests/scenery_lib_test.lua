@@ -837,12 +837,12 @@ local tests = {
 
                 fake.values["project:" .. scenery.EXT_SECTION .. ":midi_scene_1"] =
                     "p:3:4:11"
-                assert_equal(scenery.get_scene_midi_binding(scene), "p:3:4:11")
+                assert_equal(scenery.get_scene_midi_binding(scene), nil)
                 assert_equal(scenery.set_scene_midi_binding(scene, "n:1:0:60"), true)
                 assert_equal(fake.values["project:" .. scenery.EXT_SECTION .. ":midi_scene_1"],
                     nil)
-                assert_equal(fake.values[scenery.EXT_SECTION .. ":midi_scene_1"],
-                    "n:1:0:60")
+                assert_equal(fake.values[scenery.EXT_SECTION .. ":midi_bindings"],
+                    "n:1:0:60=1")
 
                 local second = make_scene(2, 4, 8, false, "Chorus")
                 second.id = 202
@@ -856,6 +856,23 @@ local tests = {
                     device = 2,
                 }, { make_scene(1, 4, 8, false, "Now first"), reordered_second }).id,
                     101)
+
+                local project_two_scenes = {
+                    make_scene(1, 0, 4, false, "New project scene 1"),
+                    make_scene(2, 4, 8, false, "New project scene 2"),
+                }
+                project_two_scenes[1].id = 501
+                project_two_scenes[2].id = 502
+                assert_equal(scenery.find_scene_for_midi_event({
+                    message = string.char(0xb0, 7, 127),
+                    device = 2,
+                }, project_two_scenes).id, 502)
+
+                assert_equal(scenery.set_scene_midi_binding(project_two_scenes[1],
+                    "c:2:0:7"), true)
+                assert_equal(scenery.get_scene_midi_binding(project_two_scenes[1]),
+                    "c:2:0:7")
+                assert_equal(scenery.get_scene_midi_binding(project_two_scenes[2]), nil)
             end)
         end,
     },
