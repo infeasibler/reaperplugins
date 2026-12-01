@@ -783,7 +783,7 @@ local tests = {
         end,
     },
     {
-        name = "scene MIDI bindings encode notes, CCs and program changes",
+        name = "scene MIDI bindings encode controls and recall ordinals",
         run = function()
             assert_equal(scenery.midi_event_key(string.char(0x90, 60, 90), 1),
                 "n:1:0:60")
@@ -831,9 +831,31 @@ local tests = {
                 }, { scene }), nil)
                 assert_equal(scenery.set_scene_midi_binding(scene, "c:2:4:7"), true)
                 assert_equal(scenery.get_scene_midi_binding(scene), "c:2:4:7")
-                fake.values[scenery.EXT_SECTION .. ":midi_scene_101"] = "n:1:0:60"
+                fake.values[scenery.EXT_SECTION .. ":midi_scene_1"] = "n:1:0:60"
                 assert_equal(scenery.clear_scene_midi_binding(scene), true)
                 assert_equal(scenery.get_scene_midi_binding(scene), nil)
+
+                fake.values["project:" .. scenery.EXT_SECTION .. ":midi_scene_1"] =
+                    "p:3:4:11"
+                assert_equal(scenery.get_scene_midi_binding(scene), "p:3:4:11")
+                assert_equal(scenery.set_scene_midi_binding(scene, "n:1:0:60"), true)
+                assert_equal(fake.values["project:" .. scenery.EXT_SECTION .. ":midi_scene_1"],
+                    nil)
+                assert_equal(fake.values[scenery.EXT_SECTION .. ":midi_scene_1"],
+                    "n:1:0:60")
+
+                local second = make_scene(2, 4, 8, false, "Chorus")
+                second.id = 202
+                assert_equal(scenery.set_scene_midi_binding(second, "c:2:0:7"), true)
+                assert_equal(scenery.get_scene_midi_binding(second), "c:2:0:7")
+
+                local reordered_second = make_scene(2, 0, 4, false, "Now second")
+                reordered_second.id = 101
+                assert_equal(scenery.find_scene_for_midi_event({
+                    message = string.char(0xb0, 7, 127),
+                    device = 2,
+                }, { make_scene(1, 4, 8, false, "Now first"), reordered_second }).id,
+                    101)
             end)
         end,
     },

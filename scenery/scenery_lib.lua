@@ -685,44 +685,37 @@ function M.format_midi_binding(binding)
 end
 
 local function scene_midi_key(scene)
-    local id = type(scene) == "table" and scene.id or scene
-    id = tonumber(id)
-    if not id then return nil end
-    return "midi_scene_" .. tostring(id)
+    local ordinal = type(scene) == "table" and scene.num or scene
+    ordinal = tonumber(ordinal)
+    if not ordinal then return nil end
+    return "midi_scene_" .. tostring(ordinal)
 end
 
 function M.get_scene_midi_binding(scene)
     local key = scene_midi_key(scene)
     if not key then return nil end
+    local value = reaper.GetExtState(M.EXT_SECTION, key)
+    if value ~= nil and value ~= "" then return value end
     if type(reaper.GetProjExtState) == "function" then
         local retval, value = reaper.GetProjExtState(0, M.EXT_SECTION, key)
         if retval == 1 and value ~= "" then return value end
     end
-    local value = reaper.GetExtState(M.EXT_SECTION, key)
-    if value ~= nil and value ~= "" then return value end
     return nil
 end
 
 function M.set_scene_midi_binding(scene, binding)
     local key = scene_midi_key(scene)
     if not key or not M.format_midi_binding(binding) then return false end
-    if type(reaper.SetProjExtState) == "function" then
-        reaper.SetProjExtState(0, M.EXT_SECTION, key, binding)
-        if type(reaper.DeleteExtState) == "function" then
-            reaper.DeleteExtState(M.EXT_SECTION, key, false)
-        end
-        return true
-    end
     reaper.SetExtState(M.EXT_SECTION, key, binding, true)
+    if type(reaper.DeleteProjExtState) == "function" then
+        reaper.DeleteProjExtState(0, M.EXT_SECTION, key)
+    end
     return true
 end
 
 function M.clear_scene_midi_binding(scene)
     local key = scene_midi_key(scene)
     if not key then return false end
-    if type(reaper.SetProjExtState) == "function" then
-        reaper.SetProjExtState(0, M.EXT_SECTION, key, "")
-    end
     if type(reaper.DeleteProjExtState) == "function" then
         reaper.DeleteProjExtState(0, M.EXT_SECTION, key)
     end
